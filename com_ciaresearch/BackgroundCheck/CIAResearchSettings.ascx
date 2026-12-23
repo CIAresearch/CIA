@@ -54,7 +54,7 @@
                                     </asp:Panel>
                                     <asp:Panel ID="pnlEdit" runat="server">
                                         <Rock:RockTextBox ID="tbUserName" runat="server" Label="UserName" Required="true" />
-                                        <Rock:RockTextBox ID="tbPassword" runat="server" Label="Password" Required="true" TextMode="Password" />
+                                        <Rock:RockTextBox ID="tbPassword" runat="server" Label="Password" Help="Leave blank to keep the saved password." TextMode="Password" EnableViewState="false" />
                                         <Rock:RockTextBox ID="tbClientName" runat="server" Label="Default Client Name" Required="true" />
                                         <Rock:RockTextBox ID="tbBranchName" runat="server" Label="Default Branch Name" Required="true" />
                                         <Rock:RockTextBox ID="tbClientContact" runat="server" Label="Default Client Contact" Required="true" />

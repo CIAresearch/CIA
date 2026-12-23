@@ -10,6 +10,7 @@ using Rock;
 using Rock.Attribute;
 using Rock.Data;
 using Rock.Model;
+using Rock.Security;
 using Rock.Web.Cache;
 using Rock.Web.UI;
 using Rock.Web.UI.Controls;
@@ -48,6 +49,20 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
             var item = e.Row.DataItem as BackgroundCheckItem;
             if ( item != null )
             {
+                var canView = CurrentPerson != null && item.BackgroundCheck.IsAuthorized( Authorization.VIEW, CurrentPerson );
+                var canEdit = CurrentPerson != null && IsUserAuthorized( Authorization.EDIT )
+                    && item.BackgroundCheck.IsAuthorized( Authorization.EDIT, CurrentPerson );
+                if ( !canView )
+                {
+                    e.Row.Cells[4].Controls.Clear();
+                    e.Row.Cells[5].Controls.Clear();
+                }
+                if ( !canEdit )
+                {
+                    e.Row.Cells[6].Controls.Clear();
+                    e.Row.Cells[7].Controls.Clear();
+                }
+
                 if ( string.IsNullOrWhiteSpace( item.ResponseDate ) )
                 {
                     e.Row.Cells[4].CssClass = "clearinside";
@@ -137,7 +152,7 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
         {
             using ( var rockContext = new RockContext() )
             {
-                var bc = new BackgroundCheckService( rockContext ).Get( e.RowKeyId );
+                var bc = GetAuthorizedCheck( rockContext, e.RowKeyId, Authorization.VIEW );
                 if ( bc != null && bc.PersonAlias != null )
                 {
                     int personId = e.RowKeyId;
@@ -159,11 +174,11 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
         {
             using ( var rockContext = new RockContext() )
             {
-                var bc = new BackgroundCheckService( rockContext ).Get( e.RowKeyId );
+                var bc = GetAuthorizedCheck( rockContext, e.RowKeyId, Authorization.VIEW );
                 if ( bc != null && bc.ResponseDate != null )
                 {
                     var document = bc.ResponseDocument;
-                    if ( document == null )
+                    if ( !CIAResearch.CIAResearch.CanViewReportFile( document, CurrentPerson ) )
                     {
                         return;
                     }
@@ -178,15 +193,16 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
         {
             using ( var rockContext = new RockContext() )
             {
-                var bc = new BackgroundCheckService( rockContext ).Get( e.RowKeyId );
-                if ( bc != null )
+                var bc = GetAuthorizedCheck( rockContext, e.RowKeyId, Authorization.EDIT );
+                if ( bc == null )
                 {
-                    bc.ResponseDate = null;
-                    bc.ResponseData = null;
-                    bc.ResponseDocumentId = null;
-                    rockContext.SaveChanges();
+                    return;
                 }
 
+                bc.ResponseDate = null;
+                bc.ResponseData = null;
+                bc.ResponseDocumentId = null;
+                rockContext.SaveChanges();
                 CIAResearch.CIAResearch.ClearReport( bc, rockContext );
             }
         }
@@ -195,7 +211,7 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
         {
             using ( var rockContext = new RockContext() )
             {
-                var bc = new BackgroundCheckService( rockContext ).Get( e.RowKeyId );
+                var bc = GetAuthorizedCheck( rockContext, e.RowKeyId, Authorization.VIEW );
                 if ( bc != null && bc.ResponseDate != null )
                 {
                     Response.Redirect( CIAResearch.CIAResearch.GenerateReportUrl( bc.RequestId ) );
@@ -203,9 +219,33 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
             }
         }
 
+        private Rock.Model.BackgroundCheck GetAuthorizedCheck( RockContext rockContext, int id, string action )
+        {
+            if ( CurrentPerson == null || !IsUserAuthorized( action ) )
+            {
+                return null;
+            }
+
+            var provider = EntityTypeCache.Get( typeof( CIAResearch.CIAResearch ) );
+            var check = new BackgroundCheckService( rockContext ).Get( id );
+            return provider != null && check?.ProcessorEntityTypeId == provider.Id && check.IsAuthorized( action, CurrentPerson )
+                ? check
+                : null;
+        }
+
         protected void btnCancel_Click( object sender, RowEventArgs e )
         {
-            CIAResearch.CIAResearch.CancelBackgroundCheck( e.RowKeyId, "Canceled" );
+            using ( var rockContext = new RockContext() )
+            {
+                var check = GetAuthorizedCheck( rockContext, e.RowKeyId, Authorization.EDIT );
+                if ( check == null )
+                {
+                    return;
+                }
+
+                CIAResearch.CIAResearch.CancelBackgroundCheck( check.Id, "Canceled" );
+            }
+
             BindGrid();
         }
 

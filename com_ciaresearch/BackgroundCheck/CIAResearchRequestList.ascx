@@ -25,7 +25,7 @@
 
                         <Rock:Grid ID="gRequest" runat="server" AllowSorting="true" PersonIdField="PersonId" OnRowDataBound="gRequest_RowDataBound">
                             <Columns>
-                                <Rock:RockBoundField DataField="Name" HeaderText="Name" HtmlEncode="false" />
+                                <Rock:RockBoundField DataField="Name" HeaderText="Name" HtmlEncode="true" />
                                 <Rock:RockBoundField DataField="TrackingNumber" HeaderText="Tracking Number" />
                                 <Rock:RockBoundField DataField="RequestDate" HeaderText="Requested" />
                                 <Rock:RockBoundField DataField="ResponseDate" HeaderText="Completed" />

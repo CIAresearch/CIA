@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
+using System.Web;
 using System.Web.UI;
 
 using Rock;
@@ -15,7 +16,6 @@ using Rock.Web.UI.Controls;
 using Rock.Security;
 using Rock.SystemKey;
 using CIAResearch.Helpers;
-using RestSharp;
 using CIAResearch;
 
 namespace com_ciaresearch.Blocks.BackgroundCheck
@@ -44,6 +44,24 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
 
         #endregion
 
+        private bool CanManageSettings => IsUserAuthorized( Authorization.ADMINISTRATE );
+
+        protected override void OnPreRender( EventArgs e )
+        {
+            base.OnPreRender( e );
+
+            btnEdit.Visible &= CanManageSettings;
+            btnDefault.Visible &= CanManageSettings;
+            btnShowNew.Visible &= CanManageSettings;
+            btnShowEdit.Visible &= CanManageSettings;
+            pnlToken.Visible &= CanManageSettings;
+            pnlNew.Visible &= CanManageSettings;
+            lbRefresh.Visible &= CanManageSettings;
+            tbPassword.Text = string.Empty;
+            tbNewPassword.Text = string.Empty;
+            tbNewPassword2.Text = string.Empty;
+        }
+
         #region Events
         /// <summary>
         /// Handles the Click event of the btnEdit control.
@@ -52,6 +70,11 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
         /// <param name="e">The <see cref="EventArgs"/> instance containing the event data.</param>
         protected void btnEdit_Click( object sender, EventArgs e )
         {
+            if ( !CanManageSettings )
+            {
+                return;
+            }
+
             nbNotification.Visible = false;
             pnlToken.Visible = true;
             pnlPackages.Visible = false;
@@ -65,11 +88,45 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
         /// <param name="e">The <see cref="EventArgs"/> instance containing the event data.</param>
         protected void btnSave_Click( object sender, EventArgs e )
         {
+            if ( !CanManageSettings )
+            {
+                return;
+            }
+
             using ( var rockContext = new RockContext() )
             {
                 var settings = GetSettings( rockContext );
+                var password = tbPassword.Text;
+                if ( !string.IsNullOrWhiteSpace( password ) )
+                {
+                    string encryptedPassword;
+                    try
+                    {
+                        encryptedPassword = Encryption.EncryptString( password );
+                        if ( string.IsNullOrWhiteSpace( encryptedPassword ) || encryptedPassword == password )
+                        {
+                            throw new InvalidOperationException( "CIA password encryption did not produce ciphertext." );
+                        }
+                    }
+                    catch ( Exception )
+                    {
+                        nbValidate.Visible = true;
+                        nbValidate.NotificationBoxType = NotificationBoxType.Warning;
+                        nbValidate.Text = "The CIA password could not be encrypted. Settings were not saved.";
+                        return;
+                    }
+
+                    SetSettingValue( rockContext, settings, "Password", encryptedPassword );
+                }
+                else if ( GetSettingValue( settings, "Password" ).IsNullOrWhiteSpace() )
+                {
+                    nbValidate.Visible = true;
+                    nbValidate.NotificationBoxType = NotificationBoxType.Warning;
+                    nbValidate.Text = "Enter the CIA account password before saving.";
+                    return;
+                }
+
                 SetSettingValue( rockContext, settings, "UserName", tbUserName.Text );
-                SetSettingValue( rockContext, settings, "Password", tbPassword.Text, true );
                 SetSettingValue( rockContext, settings, "ClientName", tbClientName.Text );
                 SetSettingValue( rockContext, settings, "BranchName", tbBranchName.Text );
                 SetSettingValue( rockContext, settings, "ClientContact", tbClientContact.Text );
@@ -103,6 +160,21 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
         /// <param name="e">The <see cref="EventArgs"/> instance containing the event data.</param>
         protected void btnDefault_Click( object sender, EventArgs e )
         {
+            if ( !CanManageSettings )
+            {
+                return;
+            }
+
+            using ( var credentialContext = new RockContext() )
+            {
+                if ( GetSettingValue( GetSettings( credentialContext ), "Password" ).IsNullOrWhiteSpace() )
+                {
+                    nbNotification.Visible = true;
+                    nbNotification.Text = "Save CIA credentials before enabling the provider.";
+                    return;
+                }
+            }
+
             RockContext rockContext = new RockContext();
             BlockService blockService = new BlockService( rockContext );
 
@@ -178,7 +250,7 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
             {
                 LogException( ex );
                 nbNotification.Visible = true;
-                nbNotification.Text = "There was an error refreshing packages: " + ex.Message;
+                nbNotification.Text = "There was an error refreshing packages. See the Rock exception log.";
             }
         }
         #endregion
@@ -197,7 +269,7 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
                     .Select( v => v.Value )
                     .ToList();
 
-                lPackages.Text = packages.AsDelimited( "<br/>" );
+                lPackages.Text = packages.Select( package => HttpUtility.HtmlEncode( package ) ).AsDelimited( "<br/>" );
             }
         }
 
@@ -244,7 +316,7 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
                 if ( settings != null )
                 {
                     userName = GetSettingValue( settings, "UserName" );
-                    password = GetSettingValue( settings, "Password", true );
+                    password = GetSettingValue( settings, "Password" );
                     clientName = GetSettingValue( settings, "ClientName" );
                     branchName = GetSettingValue( settings, "BranchName" );
                     clientContact = GetSettingValue( settings, "ClientContact" );
@@ -277,7 +349,6 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
                 }
 
                 tbUserName.Text = userName;
-                tbPassword.Text = password;
                 tbClientName.Text = clientName;
                 tbBranchName.Text = branchName;
                 tbClientContact.Text = clientContact;
@@ -285,13 +356,13 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
                 tbCancelAfter.Text = cancelAfter;
 
                 lViewColumnLeft.Text = new DescriptionList()
-                    .Add( "UserName", userName )
-                    .Add( "Client Name", clientName )
-                    .Add( "Client ID", clientName + "_" + branchName )
-                    .Add( "Branch Name", branchName )
-                    .Add( "Client Contact", clientContact )
-                    .Add( "Client Contact Email", clientContactEmail )
-                    .Add( "Expiration Days", cancelAfter )
+                    .Add( "UserName", HttpUtility.HtmlEncode( userName ) )
+                    .Add( "Client Name", HttpUtility.HtmlEncode( clientName ) )
+                    .Add( "Client ID", HttpUtility.HtmlEncode( clientName + "_" + branchName ) )
+                    .Add( "Branch Name", HttpUtility.HtmlEncode( branchName ) )
+                    .Add( "Client Contact", HttpUtility.HtmlEncode( clientContact ) )
+                    .Add( "Client Contact Email", HttpUtility.HtmlEncode( clientContactEmail ) )
+                    .Add( "Expiration Days", HttpUtility.HtmlEncode( cancelAfter ) )
                     .Html;
                 DisplayPackages();
             }
@@ -322,20 +393,9 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
         /// <param name="values">The values.</param>
         /// <param name="key">The key.</param>
         /// <returns></returns>
-        private string GetSettingValue( List<AttributeValue> values, string key, bool encryptedValue = false )
+        private string GetSettingValue( List<AttributeValue> values, string key )
         {
-            string value = values
-                .Where( v => v.AttributeKey == key )
-                .Select( v => v.Value )
-                .FirstOrDefault();
-            if ( encryptedValue && !string.IsNullOrWhiteSpace( value ) )
-            {
-                try
-                { value = Encryption.DecryptString( value ); }
-                catch { }
-            }
-
-            return value;
+            return values?.FirstOrDefault( value => value.AttributeKey == key )?.Value;
         }
 
         /// <summary>
@@ -345,15 +405,8 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
         /// <param name="values">The values.</param>
         /// <param name="key">The key.</param>
         /// <param name="value">The value.</param>
-        private void SetSettingValue( RockContext rockContext, List<AttributeValue> values, string key, string value, bool encryptValue = false )
+        private void SetSettingValue( RockContext rockContext, List<AttributeValue> values, string key, string value )
         {
-            if ( encryptValue && !string.IsNullOrWhiteSpace( value ) )
-            {
-                try
-                { value = Encryption.EncryptString( value ); }
-                catch { }
-            }
-
             var attributeValue = values
                 .Where( v => v.AttributeKey == key )
                 .FirstOrDefault();
@@ -390,6 +443,11 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
 
         protected void btnValidate_Click( object sender, EventArgs e )
         {
+            if ( !CanManageSettings )
+            {
+                return;
+            }
+
             var client = new Client
             {
                 BranchName = tbBranchName.Text,
@@ -397,10 +455,34 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
                 ClientContactEmail = tbClientContactEmail.Text,
                 ClientName = tbClientName.Text
             };
+            var password = tbPassword.Text;
+            if ( string.IsNullOrWhiteSpace( password ) )
+            {
+                try
+                {
+                    using ( var rockContext = new RockContext() )
+                    {
+                        var saved = GetSettingValue( GetSettings( rockContext ), "Password" );
+                        password = string.IsNullOrWhiteSpace( saved ) ? null : Encryption.DecryptString( saved );
+                        if ( string.IsNullOrWhiteSpace( password ) || password == saved )
+                        {
+                            throw new InvalidOperationException();
+                        }
+                    }
+                }
+                catch ( Exception )
+                {
+                    nbValidate.Visible = true;
+                    nbValidate.NotificationBoxType = NotificationBoxType.Warning;
+                    nbValidate.Text = "Enter a valid CIA password and save it again.";
+                    return;
+                }
+            }
+
             var login = new Login
             {
                 UserName = tbUserName.Text,
-                Password = tbPassword.Text
+                Password = password
             };
             string error = "";
             nbValidate.Visible = true;
@@ -413,13 +495,18 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
             else
             {
                 nbValidate.Title = "Validation Failed";
-                nbValidate.Text = error;
+                nbValidate.Text = HttpUtility.HtmlEncode( error );
                 nbValidate.NotificationBoxType = NotificationBoxType.Warning;
             }
         }
 
         protected void btnSaveNew_Click( object sender, EventArgs e )
         {
+            if ( !CanManageSettings )
+            {
+                return;
+            }
+
             if ( tbNewPassword.Text != tbNewPassword2.Text )
             {
                 nbValidate.Visible = true;
@@ -447,13 +534,7 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
                 PhoneNumber = pnNewPhoneNumber.Text
             };
 
-            var client = new RestClient( "http://www.ciaresearch.com/system/website.nsf/CIASetup?OpenAgent" );
-            var request = new RestRequest( Method.POST );
-            request.XmlSerializer = new RestSharp.Serializers.DotNetXmlSerializer();
-            request.AddXmlBody( accessRequest );
-            request.RequestFormat = RestSharp.DataFormat.Xml;
-            var response = client.Execute<XMLRequest>( request );
-            var data = response.Data;
+            var data = CIAResearch.CIAResearch.SubmitAccountRequest( accessRequest );
 
             if ( data != null && string.IsNullOrWhiteSpace( data.Error ) )
             {
@@ -471,8 +552,8 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
                 }
 
                 nbValidate.Visible = true;
-                nbValidate.Title = data.Status;
-                nbValidate.Text = data.Message;
+                nbValidate.Title = HttpUtility.HtmlEncode( data.Status );
+                nbValidate.Text = HttpUtility.HtmlEncode( data.Message );
             }
             else
             {
@@ -483,6 +564,11 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
 
         protected void btnShowNew_Click( object sender, EventArgs e )
         {
+            if ( !CanManageSettings )
+            {
+                return;
+            }
+
             pnlEdit.Visible = false;
             pnlNew.Visible = true;
             btnShowNew.Visible = false;
@@ -491,6 +577,11 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
 
         protected void btnShowEdit_Click( object sender, EventArgs e )
         {
+            if ( !CanManageSettings )
+            {
+                return;
+            }
+
             pnlEdit.Visible = true;
             pnlNew.Visible = false;
             btnShowNew.Visible = true;
@@ -499,6 +590,11 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
 
         protected void lbRefresh_Click( object sender, EventArgs e )
         {
+            if ( !CanManageSettings )
+            {
+                return;
+            }
+
             RefreshPackages();
             ShowDetail();
         }
