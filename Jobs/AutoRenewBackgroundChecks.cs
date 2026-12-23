@@ -67,16 +67,23 @@ namespace CIAResearch.Jobs
                  .DistinctBy( b => b.PersonAlias.Person.Id )
                  .ToList();
 
+            var inactiveStatusId = DefinedValueCache.Get( Rock.SystemGuid.DefinedValue.PERSON_RECORD_STATUS_INACTIVE.AsGuid() )?.Id;
             var launchCount = 0;
 
             foreach ( var bc in peopleToCheck )
             {
                 var person = bc.PersonAlias.Person;
+                if ( person.IsDeceased || ( inactiveStatusId.HasValue && person.RecordStatusValueId == inactiveStatusId )
+                    || !bc.ResponseDate.HasValue || bc.Status == "Canceled" || bc.Status == "Expired" )
+                {
+                    continue;
+                }
+
                 person.LoadAttributes();
 
                 var days = person.GetAttributeValue( attribute.Key ).AsIntegerOrNull();
 
-                if ( days == null )
+                if ( !days.HasValue || days.Value <= 0 )
                 {
                     continue;
                 }

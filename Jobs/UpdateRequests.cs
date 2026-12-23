@@ -33,11 +33,10 @@ namespace CIAResearch.Jobs
             BinaryFileService binaryFileService = new BinaryFileService( rockContext );
             BinaryFileTypeService binaryFileTypeService = new BinaryFileTypeService( rockContext );
 
-            //This binary file type (background check) should be in the database, but we don't want to throw an error
-            var defaultBinaryFileType = binaryFileTypeService.Get( "5C701472-8A6B-4BBE-AEC6-EC833C859F2D".AsGuid() );
-            if ( defaultBinaryFileType == null )
+            var reportFileType = binaryFileTypeService.Get( CIAResearch.BackgroundCheckFileTypeGuid.AsGuid() );
+            if ( reportFileType == null || !reportFileType.RequiresViewSecurity )
             {
-                defaultBinaryFileType = binaryFileTypeService.Get( Rock.SystemGuid.BinaryFiletype.DEFAULT.AsGuid() );
+                throw new InvalidOperationException( "CIA reports require a Background Check file type with view security enabled." );
             }
 
             var componentId = EntityTypeCache.Get( typeof( CIAResearch ) ).Id;
@@ -61,25 +60,23 @@ namespace CIAResearch.Jobs
 
                 var client = new RestClient( "https://www.ciaresearch.com/system/xml.nsf/QueryResults?OpenAgent" );
                 var request = new RestRequest( Method.POST );
-                request.XmlSerializer = new RestSharp.Serializers.DotNetXmlSerializer();
+                client.UseSerializer( new RestSharp.Serialization.Xml.XmlRestSerializer().WithXmlSerializer( new RestSharp.Serializers.DotNetXmlSerializer() ) );
                 request.AddXmlBody( queryRequest );
                 request.RequestFormat = RestSharp.DataFormat.Xml;
                 var response = client.Execute<XMLRequest>( request );
                 var xmlRequest = response.Data;
 
-                if ( !string.IsNullOrWhiteSpace( response.ErrorMessage ) )
+                if ( !response.IsSuccessful || xmlRequest == null )
                 {
-                    context.Result = "Error while parsing response: " + response.ErrorMessage;
-                    ExceptionLogService.LogException( new Exception( "CIA Error: " + response.ErrorMessage ) );
+                    ExceptionLogService.LogException( new Exception( "CIA did not return a valid status response." ) );
                     errors++;
                     page++;
                     continue;
                 }
 
-                if ( !string.IsNullOrWhiteSpace( xmlRequest.Error ) )
+                if ( !string.IsNullOrWhiteSpace( xmlRequest.Error ) || xmlRequest.Reports == null )
                 {
-                    context.Result = "CIA Error: " + xmlRequest.Error;
-                    ExceptionLogService.LogException( new Exception( "CIA Error: " + xmlRequest.Error ) );
+                    ExceptionLogService.LogException( new Exception( "The CIA status response did not contain usable report data." ) );
                     errors++;
                     page++;
                     continue;
@@ -120,32 +117,29 @@ namespace CIAResearch.Jobs
                         continue;
                     }
 
-                    BinaryFile reportFile = new BinaryFile();
+                    byte[] pdf;
                     try
                     {
-
-                        var pdf = CIAResearch.GetPDF( backgroundCheck.RequestId );
-                        BinaryFileData reportData = new BinaryFileData()
-                        {
-                            Content = pdf,
-                        };
-
-                        var person = backgroundCheck.PersonAlias.Person;
-                        reportFile.FileName = string.Format( $"BackgroundCheck_{person.FirstName}_{person.LastName}.pdf" );
-                        reportFile.IsTemporary = false;
-                        reportFile.DatabaseData = reportData;
-                        reportFile.MimeType = "application/pdf";
-                        reportFile.FileSize = pdf.Length;
-                        reportFile.BinaryFileType = defaultBinaryFileType;
-
-                        binaryFileService.Add( reportFile );
-                        rockContext.SaveChanges();
+                        pdf = CIAResearch.GetPDF( backgroundCheck.RequestId );
                     }
-                    catch
+                    catch ( Exception )
                     {
-                        ExceptionLogService.LogException( new Exception( "Could not save report for tracking number: " + backgroundCheck.RequestId ) );
+                        errors++;
+                        ExceptionLogService.LogException( new Exception( "Could not retrieve a CIA report. The request remains pending." ) );
+                        continue;
                     }
 
+                    var person = backgroundCheck.PersonAlias.Person;
+                    var reportFile = new BinaryFile
+                    {
+                        FileName = $"BackgroundCheck_{person.FirstName}_{person.LastName}.pdf",
+                        IsTemporary = false,
+                        DatabaseData = new BinaryFileData { Content = pdf },
+                        MimeType = "application/pdf",
+                        FileSize = pdf.Length,
+                        BinaryFileType = reportFileType
+                    };
+                    binaryFileService.Add( reportFile );
                     backgroundCheck.ResponseData = report.ReportStatusText;
                     backgroundCheck.ResponseDate = RockDateTime.Today;
                     backgroundCheck.ResponseDocument = reportFile;
