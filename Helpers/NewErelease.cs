@@ -8,8 +8,8 @@ namespace CIAResearch.Helpers
 {
     public class NewErelease
     {
+        public string Source { get; set; } = Utilities.Constants.NewOrderSource;
         public Login Login { get; set; }
-        public string Source { get; set; } = "RockRMS";
         public Client Client { get; set; }
         public ERelease ERelease { get; set; }
     }
