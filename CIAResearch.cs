@@ -195,15 +195,16 @@ namespace CIAResearch
         {
             trackingNumber = "";
 
+            var ciaClient = GetClient( "(***USE_PACKAGE_ID***)" );
             var eRelease = new NewErelease
             {
                 Login = GetLogin(),
-                Client = GetClient( "(***USE_PACKAGE_ID***)" ),
+                Client = ciaClient,
                 ERelease = new ERelease
                 {
                     RefNumber = requestOptions.CampusName,
-                    OrderedBy = requestOptions.OrderedBy?.FullName ?? "Unknown",
-                    OrderedByEmail = requestOptions.Person?.Email ?? GlobalAttributesCache.Value( "OrganizationEmail" ),
+                    OrderedBy = GetOrderingContactName( requestOptions.OrderedBy, ciaClient ),
+                    OrderedByEmail = GetOrderingContactEmail( requestOptions.OrderedBy, ciaClient ),
                     Subject = GetSubject( requestOptions ),
                     EmailBody = requestOptions.EmailBody,
                     PackageChoice = requestOptions.PackageName
@@ -212,7 +213,7 @@ namespace CIAResearch
 
             var client = new RestClient( "https://www.ciaresearch.com/system/erelease.nsf/(einit)?OpenAgent" );
             var request = new RestRequest( Method.POST );
-            request.XmlSerializer = new RestSharp.Serializers.DotNetXmlSerializer();
+            client.UseSerializer( new RestSharp.Serialization.Xml.XmlRestSerializer().WithXmlSerializer( new RestSharp.Serializers.DotNetXmlSerializer() ) );
             request.AddXmlBody( eRelease );
             request.RequestFormat = RestSharp.DataFormat.Xml;
             var response = client.Execute<XMLRequest>( request );
@@ -221,6 +222,12 @@ namespace CIAResearch
             if ( !string.IsNullOrWhiteSpace( response.ErrorMessage ) )
             {
                 errorMessages.Add( response.ErrorMessage );
+                return false;
+            }
+
+            if ( data == null )
+            {
+                errorMessages.Add( "CIA did not return a valid order response." );
                 return false;
             }
 
@@ -244,10 +251,11 @@ namespace CIAResearch
         {
             trackingNumber = "";
 
+            var ciaClient = GetClient();
             var bgcRequest = new NewRequest
             {
                 Login = GetLogin(),
-                Client = GetClient(),
+                Client = ciaClient,
                 BackgroundCheck = new Helpers.BackgroundCheck
                 {
                     Subject = GetSubject( requestOptions ),
@@ -256,8 +264,8 @@ namespace CIAResearch
                         OrderMore = "Yes",
 
                         RefNumber = requestOptions.CampusName,
-                        OrderedBy = requestOptions.Person?.FullName ?? "Unknown",
-                        OrderedByEmail = requestOptions.Person?.Email ?? GlobalAttributesCache.Value( "OrganizationEmail" )
+                        OrderedBy = GetOrderingContactName( requestOptions.OrderedBy, ciaClient ),
+                        OrderedByEmail = GetOrderingContactEmail( requestOptions.OrderedBy, ciaClient )
                     }
                 }
             };
@@ -274,7 +282,7 @@ namespace CIAResearch
 
             var client = new RestClient( "https://www.ciaresearch.com/system/center.nsf/(RequestBackgroundCheck)?OpenAgent" );
             var request = new RestRequest( Method.POST );
-            request.XmlSerializer = new RestSharp.Serializers.DotNetXmlSerializer();
+            client.UseSerializer( new RestSharp.Serialization.Xml.XmlRestSerializer().WithXmlSerializer( new RestSharp.Serializers.DotNetXmlSerializer() ) );
             request.AddXmlBody( bgcRequest );
             request.RequestFormat = RestSharp.DataFormat.Xml;
             var response = client.Execute<XMLRequest>( request );
@@ -283,6 +291,12 @@ namespace CIAResearch
             if ( !string.IsNullOrWhiteSpace( response.ErrorMessage ) )
             {
                 errorMessages.Add( response.ErrorMessage );
+                return false;
+            }
+
+            if ( data == null )
+            {
+                errorMessages.Add( "CIA did not return a valid order response." );
                 return false;
             }
 
@@ -658,27 +672,108 @@ namespace CIAResearch
             return createdNewAttribute;
         }
 
+        public static XMLRequest SubmitAccountRequest( CIAAccessRequest accessRequest )
+        {
+            var client = new RestClient( "https://www.ciaresearch.com/system/website.nsf/CIASetup?OpenAgent" )
+            {
+                FollowRedirects = false
+            };
+            client.UseSerializer( new RestSharp.Serialization.Xml.XmlRestSerializer()
+                .WithXmlSerializer( new RestSharp.Serializers.DotNetXmlSerializer() ) );
+
+            var request = new RestRequest( Method.POST );
+            request.AddXmlBody( accessRequest );
+            var response = client.Execute<XMLRequest>( request );
+            return response.IsSuccessful ? response.Data : null;
+        }
+
+        private static string GetOrderingContactName( Person requester, Client client )
+        {
+            return requester?.FullName.IsNotNullOrWhiteSpace() == true ? requester.FullName
+                : client.ClientContact.IsNotNullOrWhiteSpace() ? client.ClientContact : "Unknown";
+        }
+
+        private static string GetOrderingContactEmail( Person requester, Client client )
+        {
+            return requester?.Email.IsNotNullOrWhiteSpace() == true ? requester.Email
+                : client.ClientContactEmail.IsNotNullOrWhiteSpace() ? client.ClientContactEmail
+                : GlobalAttributesCache.Value( "OrganizationEmail" );
+        }
+
+        internal const string BackgroundCheckFileTypeGuid = "5C701472-8A6B-4BBE-AEC6-EC833C859F2D";
+
         internal static byte[] GetPDF( string trackingNumber )
         {
             var login = GetLogin();
-            var client = new RestClient( GenerateReportUrl( trackingNumber ) );
+            var client = new RestClient( GenerateReportUrl( trackingNumber ) ) { FollowRedirects = false };
             client.Authenticator = new HttpBasicAuthenticator( login.UserName, login.Password );
             var request = new RestRequest( Method.GET );
             var response = client.Execute( request );
-            var html = response.Content;
+            var contentType = response.ContentType?.Split( ';' )[0].Trim();
+            if ( response.StatusCode != System.Net.HttpStatusCode.OK
+                || !string.Equals( contentType, "text/html", StringComparison.OrdinalIgnoreCase )
+                || string.IsNullOrWhiteSpace( response.Content ) )
+            {
+                throw new InvalidOperationException( "CIA did not return a successful HTML report response." );
+            }
 
-            var htmlToPdf = new HtmlToPdfConverter();
-            return htmlToPdf.GeneratePdf( html );
+            var htmlToPdf = new HtmlToPdfConverter
+            {
+                CustomWkHtmlPageArgs = "--disable-javascript --disable-local-file-access --no-images --load-error-handling abort --load-media-error-handling abort",
+                ExecutionTimeout = TimeSpan.FromSeconds( 60 )
+            };
+            return htmlToPdf.GeneratePdf( response.Content );
         }
 
         public static string GenerateReportUrl( string reportKey )
         {
-            return "https://www.ciaresearch.com/system/center.nsf/BackgroundFullReport?OpenForm&HIDEPII=Y&TNUM=" + reportKey;
+            return "https://www.ciaresearch.com/system/center.nsf/BackgroundFullReport?OpenForm&HIDEPII=Y&TNUM=" + System.Uri.EscapeDataString( reportKey ?? string.Empty );
         }
 
         public override string GetReportUrl( string reportKey )
         {
-            return GetReportUrl( reportKey );
+            var userName = UserLogin.GetCurrentUserName();
+            if ( string.IsNullOrWhiteSpace( userName ) || string.IsNullOrWhiteSpace( reportKey ) )
+            {
+                return "Unauthorized";
+            }
+
+            using ( var rockContext = new RockContext() )
+            {
+                var person = new UserLoginService( rockContext ).GetByUserName( userName )?.Person;
+                if ( person == null || !IsAuthorized( Authorization.VIEW, person ) )
+                {
+                    return "Unauthorized";
+                }
+
+                var provider = EntityTypeCache.Get( typeof( CIAResearch ) );
+                if ( provider == null )
+                {
+                    return "Unauthorized";
+                }
+
+                var checks = new BackgroundCheckService( rockContext ).Queryable()
+                    .Where( check => check.ProcessorEntityTypeId == provider.Id && check.ResponseDocumentId.HasValue );
+                Guid fileGuid;
+                var matches = Guid.TryParse( reportKey, out fileGuid )
+                    ? checks.Where( check => check.ResponseDocument.Guid == fileGuid ).Take( 2 ).ToList()
+                    : checks.Where( check => check.RequestId == reportKey ).Take( 2 ).ToList();
+                if ( matches.Count != 1 || !matches[0].IsAuthorized( Authorization.VIEW, person )
+                    || !CanViewReportFile( matches[0].ResponseDocument, person ) )
+                {
+                    return "Unauthorized";
+                }
+
+                var filePath = System.Web.VirtualPathUtility.ToAbsolute( "~/GetFile.ashx" );
+                return filePath + "?Guid=" + matches[0].ResponseDocument.Guid.ToString();
+            }
+        }
+
+        public static bool CanViewReportFile( BinaryFile file, Person person )
+        {
+            return person != null && file?.BinaryFileType?.Guid == Guid.Parse( BackgroundCheckFileTypeGuid )
+                && file.BinaryFileType.RequiresViewSecurity
+                && file.IsAuthorized( Authorization.VIEW, person );
         }
 
         public static void CancelBackgroundCheck( int backgroundCheckId, string status )
@@ -700,20 +795,18 @@ namespace CIAResearch
 
         private string GetLastTrackingNumber( Person person )
         {
-            RockContext rockContext = new RockContext();
-            var backgroundCheckService = new BackgroundCheckService( rockContext );
-
-            var bgCheck = backgroundCheckService.Queryable()
-                .Where( b => b.PersonAlias.PersonId == person.Id )
-                .OrderByDescending( b => b.ResponseDate )
-                .FirstOrDefault();
-
-            if ( bgCheck == null )
+            using ( var rockContext = new RockContext() )
             {
-                return null;
+                var providerId = EntityTypeCache.Get( typeof( CIAResearch ) ).Id;
+                return new BackgroundCheckService( rockContext ).Queryable()
+                    .Where( b => b.PersonAlias.PersonId == person.Id && b.ProcessorEntityTypeId == providerId )
+                    .Where( b => b.ResponseDate.HasValue && b.RequestId != null && b.RequestId != ""
+                        && b.Status != "Canceled" && b.Status != "Expired" )
+                    .OrderByDescending( b => b.ResponseDate )
+                    .ThenByDescending( b => b.Id )
+                    .Select( b => b.RequestId )
+                    .FirstOrDefault();
             }
-
-            return bgCheck.RequestId;
         }
 
 
@@ -729,7 +822,7 @@ namespace CIAResearch
    <soapenv:Header/>
    <soapenv:Body>
       <urn:GETSERVICESLISTDATA soapenv:encodingStyle=""http://schemas.xmlsoap.org/soap/encoding/"">
-         <CLIENTID xsi:type=""xsd:string"">{clientName}_{branchName}</CLIENTID>
+         <CLIENTID xsi:type=""xsd:string"">{System.Security.SecurityElement.Escape( clientName + "_" + branchName )}</CLIENTID>
       </urn:GETSERVICESLISTDATA>
    </soapenv:Body>
 </soapenv:Envelope>";
