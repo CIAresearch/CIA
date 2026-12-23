@@ -28,15 +28,22 @@ namespace CIAResearch.Utilities
 
         internal static string GetSettingValue( List<AttributeValue> values, string key, bool encryptedValue = false )
         {
-            string value = values
-                .Where( v => v.AttributeKey == key )
-                .Select( v => v.Value )
-                .FirstOrDefault();
+            var value = values?.FirstOrDefault( setting => setting.AttributeKey == key )?.Value;
             if ( encryptedValue && !string.IsNullOrWhiteSpace( value ) )
             {
                 try
-                { value = Encryption.DecryptString( value ); }
-                catch { }
+                {
+                    var decrypted = Encryption.DecryptString( value );
+                    if ( string.IsNullOrWhiteSpace( decrypted ) || decrypted == value )
+                    {
+                        throw new InvalidOperationException();
+                    }
+                    return decrypted;
+                }
+                catch ( Exception )
+                {
+                    throw new InvalidOperationException( "The saved CIA password could not be decrypted. Re-enter it in CIA Settings." );
+                }
             }
 
             return value;
