@@ -1,7 +1,9 @@
-# CIA Background Check Integration 1.8
+# CIA Background Check Integration 1.8.1
 
-This branch contains CIA 1.8 for Rock RMS. The release was tested on Rock 17.7.
-The plug-in DLL file version is 1.8.0.3.
+This branch contains CIA 1.8.1 for Rock RMS 17.7. The plugin DLL file version is
+1.8.1.0. This patch fixes a CIA Settings compilation error and displays the file
+version of the CIA assembly loaded by Rock. Outgoing order XML keeps its
+RockRMS 1.8 source value.
 
 ## Build the Rock 17 package
 
