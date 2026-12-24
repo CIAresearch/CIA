@@ -13,6 +13,10 @@
             <asp:ValidationSummary ID="valSummary" runat="server" HeaderText="Please correct the following:" CssClass="alert alert-danger" />
             <Rock:NotificationBox ID="nbNotification" runat="server" Title="Please correct the following:" NotificationBoxType="Danger" Visible="false" />
             <div class="panel-body">
+                <p class="small text-muted">
+                    <strong>CIA Plugin Version</strong>
+                    <asp:Literal ID="lPluginVersion" runat="server" Mode="Encode" />
+                </p>
                 <asp:Panel ID="pnlToken" runat="server" Visible="false">
                     <div class="row">
                         <div class="col-md-12">

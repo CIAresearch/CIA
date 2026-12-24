@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
+using System.Reflection;
 using System.Web;
 using System.Web.UI;
 
@@ -49,6 +50,9 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
         protected override void OnPreRender( EventArgs e )
         {
             base.OnPreRender( e );
+
+            var ciaAssembly = typeof( CIAResearch.CIAResearch ).Assembly;
+            lPluginVersion.Text = ciaAssembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version ?? "Unavailable";
 
             btnEdit.Visible &= CanManageSettings;
             btnDefault.Visible &= CanManageSettings;
@@ -269,7 +273,7 @@ namespace com_ciaresearch.Blocks.BackgroundCheck
                     .Select( v => v.Value )
                     .ToList();
 
-                lPackages.Text = packages.Select( package => HttpUtility.HtmlEncode( package ) ).AsDelimited( "<br/>" );
+                lPackages.Text = string.Join( "<br/>", packages.Select( package => HttpUtility.HtmlEncode( package ) ) );
             }
         }
 
